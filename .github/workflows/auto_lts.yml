@@ -1,8 +1,8 @@
-name: Every-other-day LTS Build
+name: Weekly LTS Build
 
 on:
   schedule:
-    - cron: "0 1 * * 1,3,5,0"
+    - cron: "0 1 * * 0"
 
   workflow_dispatch:
 
