@@ -96,6 +96,9 @@ struct inet_connection_sock {
 	__u32                     icsk_rto_min;
 	__u32                     icsk_delack_max;
 	__u32			  icsk_pmtu_cookie;
+#ifndef CONFIG_ANDROID_KABI_RESERVE
+	unsigned char		  unhashed_state;
+#endif
 	const struct tcp_congestion_ops *icsk_ca_ops;
 	const struct inet_connection_sock_af_ops *icsk_af_ops;
 	const struct tcp_ulp_ops  *icsk_ulp_ops;
@@ -143,6 +146,28 @@ struct inet_connection_sock {
 	u64			  icsk_ca_priv[104 / sizeof(u64)];
 #define ICSK_CA_PRIV_SIZE	  sizeof_field(struct inet_connection_sock, icsk_ca_priv)
 };
+
+
+static inline unsigned char
+inet_csk_unhashed_state(const struct inet_connection_sock *icsk)
+{
+#ifdef CONFIG_ANDROID_KABI_RESERVE
+	return (unsigned char)icsk->android_kabi_reserved1;
+#else
+	return icsk->unhashed_state;
+#endif
+}
+
+static inline void
+inet_csk_set_unhashed_state(struct inet_connection_sock *icsk,
+			    unsigned char state)
+{
+#ifdef CONFIG_ANDROID_KABI_RESERVE
+	icsk->android_kabi_reserved1 = state;
+#else
+	icsk->unhashed_state = state;
+#endif
+}
 
 #define ICSK_TIME_RETRANS	1	/* Retransmit timer */
 #define ICSK_TIME_DACK		2	/* Delayed ack timer */
@@ -250,9 +275,10 @@ static inline unsigned long
 inet_csk_rto_backoff(const struct inet_connection_sock *icsk,
 		     unsigned long max_when)
 {
-        u64 when = (u64)icsk->icsk_rto << icsk->icsk_backoff;
+	u8 backoff = min_t(u8, 32U, icsk->icsk_backoff);
+	u64 when = (u64)icsk->icsk_rto << backoff;
 
-        return (unsigned long)min_t(u64, when, max_when);
+	return (unsigned long)min_t(u64, when, max_when);
 }
 
 struct sock *inet_csk_accept(struct sock *sk, int flags, int *err, bool kern);
@@ -295,19 +321,14 @@ void inet_csk_reqsk_queue_drop_and_put(struct sock *sk, struct request_sock *req
 static inline unsigned long
 reqsk_timeout(struct request_sock *req, unsigned long max_timeout)
 {
-	u64 timeout = (u64)req->timeout << req->num_timeout;
+	/* timeout << 32 is already above TCP_RTO_MAX. */
+	u64 timeout = (u64)req->timeout << min_t(u8, req->num_timeout, 32);
 
 	return (unsigned long)min_t(u64, timeout, max_timeout);
 }
 
-static inline void inet_csk_prepare_for_destroy_sock(struct sock *sk)
-{
-	/* The below has to be done to allow calling inet_csk_destroy_sock */
-	sock_set_flag(sk, SOCK_DEAD);
-	this_cpu_inc(*sk->sk_prot->orphan_count);
-}
-
 void inet_csk_destroy_sock(struct sock *sk);
+void inet_csk_prepare_for_destroy_sock(struct sock *sk);
 void inet_csk_prepare_forced_close(struct sock *sk);
 
 /*

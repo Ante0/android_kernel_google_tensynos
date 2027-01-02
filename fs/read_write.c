@@ -231,11 +231,13 @@ loff_t default_llseek(struct file *file, loff_t offset, int whence)
 {
 	struct inode *inode = file_inode(file);
 	loff_t retval;
+	loff_t eof;
 
 	inode_lock(inode);
+	eof = i_size_read(inode);
 	switch (whence) {
 		case SEEK_END:
-			offset += i_size_read(inode);
+			offset += eof;
 			break;
 		case SEEK_CUR:
 			if (offset == 0) {
@@ -250,7 +252,7 @@ loff_t default_llseek(struct file *file, loff_t offset, int whence)
 			 * long as offset isn't at the end of the file then the
 			 * offset is data.
 			 */
-			if (offset >= inode->i_size) {
+			if ((unsigned long long)offset >= eof) {
 				retval = -ENXIO;
 				goto out;
 			}
@@ -261,11 +263,11 @@ loff_t default_llseek(struct file *file, loff_t offset, int whence)
 			 * as long as offset isn't i_size or larger, return
 			 * i_size.
 			 */
-			if (offset >= inode->i_size) {
+			if ((unsigned long long)offset >= eof) {
 				retval = -ENXIO;
 				goto out;
 			}
-			offset = inode->i_size;
+			offset = eof;
 			break;
 	}
 	retval = -EINVAL;
@@ -599,35 +601,6 @@ static inline loff_t *file_ppos(struct file *file)
 	return file->f_mode & FMODE_STREAM ? NULL : &file->f_pos;
 }
 
-bool task_is_servicemanager(struct task_struct *p);
-static void remove_dumpstate_vintf(char __user *buf, size_t len)
-{
-	static const char *const dumpstate_vintf =
-		"<hal format=\"aidl\">\n"
-		"        <name>android.hardware.dumpstate</name>\n"
-		"        <interface>\n"
-		"            <name>IDumpstateDevice</name>\n"
-		"            <instance>default</instance>\n"
-		"        </interface>\n"
-		"        <fqname>IDumpstateDevice/default</fqname>\n"
-		"    </hal>\n";
-	char __user *start;
-
-	/* KASAN's instrumentation in strnstr() triggers a spurious fault */
-	if (IS_ENABLED(CONFIG_KASAN))
-		return;
-
-	if (likely(!task_is_servicemanager(current)))
-		return;
-
-	/* Replace the dumpstate VINTF XML entry with whitespace */
-	uaccess_enable_privileged();
-	start = strnstr(buf, dumpstate_vintf, len);
-	if (unlikely(start))
-		memset(start, ' ', strlen(dumpstate_vintf));
-	uaccess_disable_privileged();
-}
-
 ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
 {
 	struct fd f = fdget_pos(fd);
@@ -640,11 +613,8 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
 			ppos = &pos;
 		}
 		ret = vfs_read(f.file, buf, count, ppos);
-		if (ret >= 0) {
-			remove_dumpstate_vintf(buf, ret);
-			if (ppos)
-				f.file->f_pos = pos;
-		}
+		if (ret >= 0 && ppos)
+			f.file->f_pos = pos;
 		fdput_pos(f);
 	}
 	return ret;
@@ -1486,9 +1456,11 @@ static int generic_copy_file_checks(struct file *file_in, loff_t pos_in,
 	else
 		count = min(count, size_in - (uint64_t)pos_in);
 
-	ret = generic_write_check_limits(file_out, pos_out, &count);
-	if (ret)
-		return ret;
+	if (count) {
+		ret = generic_write_check_limits(file_out, pos_out, &count);
+		if (ret)
+			return ret;
+	}
 
 	/* Don't allow overlapped copying within the same file. */
 	if (inode_in == inode_out &&

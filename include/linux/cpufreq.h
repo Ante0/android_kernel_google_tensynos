@@ -167,6 +167,12 @@ struct cpufreq_policy {
 	struct notifier_block nb_max;
 };
 
+DEFINE_GUARD(cpufreq_policy_write, struct cpufreq_policy *,
+	     down_write(&_T->rwsem), up_write(&_T->rwsem))
+
+DEFINE_GUARD(cpufreq_policy_read, struct cpufreq_policy *,
+	     down_read(&_T->rwsem), up_read(&_T->rwsem))
+
 /*
  * Used for passing new cpufreq policy data to the cpufreq driver's ->verify()
  * callback for sanitization.  That callback is only expected to modify the min
@@ -1214,14 +1220,6 @@ static __always_inline
 void arch_set_freq_scale(const struct cpumask *cpus,
 			 unsigned long cur_freq,
 			 unsigned long max_freq)
-{
-}
-#endif
-#ifndef arch_set_min_freq_scale
-static __always_inline
-void arch_set_min_freq_scale(const struct cpumask *cpus,
-			     unsigned long min_freq,
-			     unsigned long max_freq)
 {
 }
 #endif

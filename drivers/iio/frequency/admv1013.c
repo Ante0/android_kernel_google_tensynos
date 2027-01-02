@@ -197,7 +197,7 @@ static int admv1013_read_raw(struct iio_dev *indio_dev,
 
 	switch (info) {
 	case IIO_CHAN_INFO_CALIBBIAS:
-		switch (chan->channel) {
+		switch (chan->channel2) {
 		case IIO_MOD_I:
 			addr = ADMV1013_REG_OFFSET_ADJUST_I;
 			break;
@@ -536,26 +536,24 @@ static int admv1013_properties_parse(struct admv1013_state *st)
 	ret = device_property_read_string(&spi->dev, "adi,input-mode", &str);
 	if (ret)
 		st->input_mode = ADMV1013_IQ_MODE;
-
-	if (!strcmp(str, "iq"))
+	else if (!strcmp(str, "iq"))
 		st->input_mode = ADMV1013_IQ_MODE;
 	else if (!strcmp(str, "if"))
 		st->input_mode = ADMV1013_IF_MODE;
 	else
-		return -EINVAL;
+		st->input_mode = ADMV1013_IQ_MODE;
 
 	ret = device_property_read_string(&spi->dev, "adi,quad-se-mode", &str);
 	if (ret)
 		st->quad_se_mode = ADMV1013_SE_MODE_DIFF;
-
-	if (!strcmp(str, "diff"))
+	else if (!strcmp(str, "diff"))
 		st->quad_se_mode = ADMV1013_SE_MODE_DIFF;
 	else if (!strcmp(str, "se-pos"))
 		st->quad_se_mode = ADMV1013_SE_MODE_POS;
 	else if (!strcmp(str, "se-neg"))
 		st->quad_se_mode = ADMV1013_SE_MODE_NEG;
 	else
-		return -EINVAL;
+		st->quad_se_mode = ADMV1013_SE_MODE_DIFF;
 
 	st->reg = devm_regulator_get(&spi->dev, "vcm");
 	if (IS_ERR(st->reg))
@@ -613,11 +611,14 @@ static int admv1013_probe(struct spi_device *spi)
 		return ret;
 
 	st->nb.notifier_call = admv1013_freq_change;
-	ret = devm_clk_notifier_register(&spi->dev, st->clkin, &st->nb);
+
+	ret = devm_mutex_init(&spi->dev, &st->lock);
 	if (ret)
 		return ret;
 
-	mutex_init(&st->lock);
+	ret = devm_clk_notifier_register(&spi->dev, st->clkin, &st->nb);
+	if (ret)
+		return ret;
 
 	ret = admv1013_init(st);
 	if (ret) {
